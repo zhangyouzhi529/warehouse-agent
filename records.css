@@ -1,0 +1,258 @@
+/* ── 借还记录页面样式 ──────────────────────────────────────────────── */
+
+.records-page {
+  min-height: 100vh;
+  padding: 32px;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.records-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.records-header h2 {
+  margin: 4px 0 0;
+  font-size: 28px;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--green);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 700;
+  padding: 6px 0;
+  white-space: nowrap;
+  align-self: center;
+}
+
+.back-link:hover {
+  text-decoration: underline;
+}
+
+/* ── 筛选栏 ───────────────────────────────────────────────────────── */
+
+.filter-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 18px 20px;
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(58, 75, 69, 0.07);
+  margin-bottom: 16px;
+}
+
+.filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.filter-group span {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.filter-group select,
+.filter-group input[type="date"] {
+  height: 38px;
+  min-width: 160px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--text);
+  padding: 0 10px;
+  font: inherit;
+  font-weight: 500;
+}
+
+.filter-group select:focus,
+.filter-group input[type="date"]:focus {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(77, 155, 118, 0.12);
+  outline: none;
+}
+
+.type-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--panel-soft);
+}
+
+.type-tab {
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 14px;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.type-tab.is-active {
+  background: #fff;
+  color: var(--text);
+  box-shadow: 0 4px 12px rgba(58, 75, 69, 0.08);
+}
+
+.reset-filter {
+  margin-left: auto;
+  align-self: flex-end;
+  height: 38px;
+  font-size: 13px;
+}
+
+/* ── 记录信息 ─────────────────────────────────────────────────────── */
+
+.records-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ── 记录表格 ─────────────────────────────────────────────────────── */
+
+.records-table-wrap {
+  background: rgba(255, 255, 255, 0.86);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(58, 75, 69, 0.07);
+  overflow: auto;
+}
+
+.records-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.records-table th {
+  text-align: left;
+  padding: 12px 16px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-soft);
+  position: sticky;
+  top: 0;
+  white-space: nowrap;
+}
+
+.records-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(221, 229, 223, 0.5);
+  vertical-align: middle;
+}
+
+.records-table tbody tr:hover {
+  background: rgba(223, 240, 232, 0.25);
+}
+
+.records-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.empty-cell {
+  text-align: center;
+  padding: 40px 16px;
+  color: var(--muted);
+}
+
+/* 类型标签 */
+.action-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.action-badge.borrow {
+  background: var(--amber-soft);
+  color: #855719;
+}
+
+.action-badge.return {
+  background: var(--green-soft);
+  color: #2d6d50;
+}
+
+.action-badge.reject {
+  background: var(--rose-soft);
+  color: #8d4444;
+}
+
+/* 详情列 */
+.detail-text {
+  color: var(--muted);
+  font-size: 13px;
+  max-width: 360px;
+  line-height: 1.5;
+}
+
+/* 照片链接 */
+.photo-link {
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.photo-link:hover {
+  text-decoration: underline;
+}
+
+/* ── 响应式 ───────────────────────────────────────────────────────── */
+
+@media (max-width: 860px) {
+  .records-page {
+    padding: 16px;
+  }
+
+  .records-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .filter-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .filter-group select,
+  .filter-group input[type="date"] {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .reset-filter {
+    margin-left: 0;
+    width: 100%;
+  }
+}

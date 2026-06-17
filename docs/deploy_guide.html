@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仓管智能体 · 云服务器部署指南</title>
+<style>
+  :root {
+    --bg: #fafaf9; --text: #1c1917; --card: #fff;
+    --border: #e7e5e4; --accent: #2563eb; --code-bg: #1e1e2e;
+    --code-text: #cdd6f4; --green: #16a34a; --amber: #d97706;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg); color: var(--text);
+    line-height: 1.7; padding: 2rem;
+    max-width: 820px; margin: 0 auto;
+  }
+  h1 { font-size: 1.8rem; margin-bottom: 0.5rem; }
+  .subtitle { color: #78716c; margin-bottom: 2rem; }
+  h2 {
+    font-size: 1.25rem; margin-top: 2.5rem; margin-bottom: 0.8rem;
+    padding-bottom: 0.4rem; border-bottom: 2px solid var(--accent);
+    display: flex; align-items: center; gap: 0.5rem;
+  }
+  h2 .step {
+    background: var(--accent); color: #fff; font-size: 0.75rem;
+    padding: 2px 8px; border-radius: 10px; font-weight: 600;
+  }
+  h3 { font-size: 1.05rem; margin-top: 1.2rem; margin-bottom: 0.4rem; color: #44403c; }
+  p { margin-bottom: 0.8rem; }
+  pre {
+    background: var(--code-bg); color: var(--code-text);
+    padding: 1rem 1.2rem; border-radius: 8px; overflow-x: auto;
+    font-size: 0.88rem; line-height: 1.6; margin: 0.8rem 0;
+    font-family: "Cascadia Code", "Fira Code", Consolas, monospace;
+  }
+  code {
+    background: #f5f5f4; padding: 2px 6px; border-radius: 4px;
+    font-size: 0.9em; font-family: "Cascadia Code", Consolas, monospace;
+  }
+  pre code { background: none; padding: 0; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 1.2rem 1.5rem; margin: 1rem 0;
+  }
+  .tip {
+    background: #f0fdf4; border-left: 4px solid var(--green);
+    padding: 0.8rem 1rem; border-radius: 0 8px 8px 0; margin: 1rem 0;
+    font-size: 0.92rem;
+  }
+  .warn {
+    background: #fffbeb; border-left: 4px solid var(--amber);
+    padding: 0.8rem 1rem; border-radius: 0 8px 8px 0; margin: 1rem 0;
+    font-size: 0.92rem;
+  }
+  table {
+    width: 100%; border-collapse: collapse; margin: 0.8rem 0; font-size: 0.92rem;
+  }
+  th, td { padding: 0.5rem 0.8rem; border: 1px solid var(--border); text-align: left; }
+  th { background: #f5f5f4; font-weight: 600; }
+  .toc { margin: 1rem 0 2rem 0; }
+  .toc a { color: var(--accent); text-decoration: none; display: block; padding: 3px 0; }
+  .toc a:hover { text-decoration: underline; }
+  .file-tree {
+    font-family: "Cascadia Code", Consolas, monospace;
+    font-size: 0.88rem; line-height: 1.8; color: #57534e;
+  }
+  .file-tree .new { color: var(--green); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<h1>仓管智能体 · 云服务器部署指南</h1>
+<p class="subtitle">适用于 Ubuntu / Debian / CentOS 等 Linux 云服务器</p>
+
+<div class="card toc">
+  <strong>目录</strong>
+  <a href="#step1">1. 云服务器准备</a>
+  <a href="#step2">2. 安装 Python 环境</a>
+  <a href="#step3">3. 上传项目文件</a>
+  <a href="#step4">4. 安装依赖并测试运行</a>
+  <a href="#step5">5. 配置 systemd 后台服务</a>
+  <a href="#step6">6. 配置 Nginx 反向代理</a>
+  <a href="#step7">7. 防火墙与安全组</a>
+  <a href="#step8">8. 可选：HTTPS 证书</a>
+  <a href="#step9">9. 日常运维命令</a>
+</div>
+
+<h2 id="step1"><span class="step">1</span> 云服务器准备</h2>
+<p>购买一台云服务器（阿里云、腾讯云、华为云等均可），最低配置建议 1 核 2G 内存，系统选择 <strong>Ubuntu 22.04 LTS</strong>（本指南以此为例）。</p>
+<p>确保你能通过 SSH 连接到服务器：</p>
+<pre><code>ssh root@你的服务器公网IP</code></pre>
+
+<h2 id="step2"><span class="step">2</span> 安装 Python 环境</h2>
+<pre><code># 更新系统包
+apt update && apt upgrade -y
+
+# 安装 Python 3.10+ 和 pip
+apt install -y python3 python3-pip python3-venv
+
+# 确认版本
+python3 --version    # 应 >= 3.10
+pip3 --version</code></pre>
+
+<h2 id="step3"><span class="step">3</span> 上传项目文件</h2>
+
+<h3>方式 A：SCP 直接上传</h3>
+<p>在你的 Windows 电脑上打开 PowerShell，将整个项目目录上传到服务器：</p>
+<pre><code># 在服务器先创建目标目录
+ssh root@你的IP "mkdir -p /opt/warehouse"
+
+# 上传项目文件（排除 uploads 和 venv 目录）
+scp -r .\仓管智能体\* root@你的IP:/opt/warehouse/</code></pre>
+
+<h3>方式 B：通过 Git 拉取</h3>
+<p>如果项目已推送到 Git 仓库：</p>
+<pre><code>cd /opt
+git clone 你的仓库地址 warehouse
+cd warehouse</code></pre>
+
+<h3>上传后的目录结构</h3>
+<pre class="file-tree">/opt/warehouse/
+├── server.py          # Flask 后端
+├── index.html         # 主页面
+├── app.js             # 前端逻辑
+├── styles.css         # 样式
+├── records.html       # 借用记录页
+├── records.js / records.css
+├── requirements.txt   <span class="new">← 新增</span>
+├── warehouse.service  <span class="new">← 新增 (systemd 配置)</span>
+├── nginx_warehouse.conf <span class="new">← 新增 (Nginx 配置)</span>
+├── data/
+│   └── (四、部门硬件资产管理).xlsx
+└── uploads/           # 自动生成</pre>
+
+<h2 id="step4"><span class="step">4</span> 安装依赖并测试运行</h2>
+<pre><code>cd /opt/warehouse
+
+# 创建 Python 虚拟环境
+python3 -m venv venv
+source venv/bin/activate
+
+# 安装依赖
+pip install -r requirements.txt
+
+# 测试运行（前台模式，Ctrl+C 停止）
+FLASK_DEBUG=0 python server.py</code></pre>
+
+<div class="tip">
+  <strong>验证：</strong>看到「已加载 XX 台设备」和「访问地址: http://0.0.0.0:5000」后，在浏览器访问 <code>http://你的服务器IP:5000</code>，确认页面正常显示。
+</div>
+
+<h2 id="step5"><span class="step">5</span> 配置 systemd 后台服务</h2>
+<p>让应用开机自启、崩溃自动重启，以守护进程方式运行。</p>
+
+<pre><code># 创建专用用户（安全最佳实践）
+useradd -r -s /bin/false www-data 2>/dev/null || true
+
+# 设置目录权限
+chown -R www-data:www-data /opt/warehouse
+
+# 复制 service 文件
+cp /opt/warehouse/warehouse.service /etc/systemd/system/
+
+# 编辑 service 文件，修改飞书 Webhook 地址
+nano /etc/systemd/system/warehouse.service</code></pre>
+
+<div class="warn">
+  <strong>注意：</strong>编辑 <code>warehouse.service</code>，将 <code>FEISHU_WEBHOOK_URL</code> 改成你实际的飞书 Webhook 地址。也可以改用友空间：<code>NOTIFY_CHANNEL=youspace</code> 并填写 <code>YOUSPACE_WEBHOOK_URL</code>。
+</div>
+
+<pre><code># 重载 systemd 并启动服务
+systemctl daemon-reload
+systemctl enable warehouse     # 开机自启
+systemctl start warehouse      # 立即启动
+systemctl status warehouse     # 查看状态</code></pre>
+
+<h2 id="step6"><span class="step">6</span> 配置 Nginx 反向代理</h2>
+<p>用 Nginx 做反向代理，通过 80 端口访问，无需在 URL 里带 :5000。</p>
+
+<pre><code># 安装 Nginx
+apt install -y nginx
+
+# 复制配置文件
+cp /opt/warehouse/nginx_warehouse.conf /etc/nginx/sites-available/warehouse
+ln -s /etc/nginx/sites-available/warehouse /etc/nginx/sites-enabled/
+
+# 编辑配置，修改 server_name 为你的域名或 IP
+nano /etc/nginx/sites-available/warehouse
+
+# 测试配置 & 重载
+nginx -t
+systemctl reload nginx</code></pre>
+
+<h2 id="step7"><span class="step">7</span> 防火墙与安全组</h2>
+
+<h3>服务器防火墙（iptables/ufw）</h3>
+<pre><code># Ubuntu UFW 防火墙
+ufw allow 22/tcp     # SSH
+ufw allow 80/tcp     # HTTP
+ufw allow 443/tcp    # HTTPS（如果配置了证书）
+ufw enable</code></pre>
+
+<h3>云服务商安全组</h3>
+<p>在云服务商控制台（阿里云/腾讯云等），找到「安全组」设置，放行以下端口：</p>
+<table>
+  <tr><th>端口</th><th>协议</th><th>用途</th></tr>
+  <tr><td>22</td><td>TCP</td><td>SSH 远程管理</td></tr>
+  <tr><td>80</td><td>TCP</td><td>HTTP 访问</td></tr>
+  <tr><td>443</td><td>TCP</td><td>HTTPS 访问（可选）</td></tr>
+</table>
+
+<div class="tip">
+  <strong>不需要开放 5000 端口</strong>，因为 Nginx 反向代理会将 80 端口的请求转发到内部的 5000 端口。
+</div>
+
+<h2 id="step8"><span class="step">8</span> 可选：HTTPS 证书</h2>
+<p>使用 Let's Encrypt 免费证书（需要有域名指向服务器 IP）：</p>
+<pre><code># 安装 certbot
+apt install -y certbot python3-certbot-nginx
+
+# 申请证书（自动修改 Nginx 配置）
+certbot --nginx -d your-domain.com
+
+# 自动续期（certbot 会自动添加定时任务）
+certbot renew --dry-run</code></pre>
+
+<h2 id="step9"><span class="step">9</span> 日常运维命令</h2>
+<pre><code># ── 服务管理 ──
+systemctl start warehouse      # 启动
+systemctl stop warehouse       # 停止
+systemctl restart warehouse    # 重启
+systemctl status warehouse     # 查看状态
+
+# ── 查看日志 ──
+journalctl -u warehouse -f              # 实时日志
+journalctl -u warehouse --since today   # 今天的日志
+
+# ── 更新代码 ──
+cd /opt/warehouse
+source venv/bin/activate
+# ... 替换文件或 git pull ...
+pip install -r requirements.txt
+systemctl restart warehouse
+
+# ── 备份数据 ──
+cp data/*.xlsx data/backup_$(date +%Y%m%d).xlsx</code></pre>
+
+<h2>环境变量速查</h2>
+<table>
+  <tr><th>变量名</th><th>默认值</th><th>说明</th></tr>
+  <tr><td><code>HOST</code></td><td>0.0.0.0</td><td>监听地址</td></tr>
+  <tr><td><code>PORT</code></td><td>5000</td><td>监听端口</td></tr>
+  <tr><td><code>FLASK_DEBUG</code></td><td>0</td><td>设为 1 启用开发模式</td></tr>
+  <tr><td><code>NOTIFY_CHANNEL</code></td><td>feishu</td><td>通知渠道：feishu / youspace / none</td></tr>
+  <tr><td><code>FEISHU_WEBHOOK_URL</code></td><td>-</td><td>飞书群机器人 Webhook 地址</td></tr>
+  <tr><td><code>YOUSPACE_WEBHOOK_URL</code></td><td>-</td><td>友空间群机器人 Webhook 地址</td></tr>
+</table>
+
+</body>
+</html>

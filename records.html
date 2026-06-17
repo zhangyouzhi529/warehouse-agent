@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>仓管智能体 - 借还记录</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./records.css" />
+</head>
+<body>
+  <div class="records-page">
+
+    <header class="records-header">
+      <a href="/" class="back-link">&larr; 返回看板</a>
+      <div>
+        <p class="eyebrow">数据查询</p>
+        <h2>借还记录</h2>
+      </div>
+      <button class="ghost-button" id="exportCsv" type="button">导出 CSV</button>
+    </header>
+
+    <section class="filter-bar">
+      <label class="filter-group">
+        <span>类型</span>
+        <div class="type-tabs">
+          <button class="type-tab is-active" data-type="全部">全部</button>
+          <button class="type-tab" data-type="借用">借用</button>
+          <button class="type-tab" data-type="归还">归还</button>
+          <button class="type-tab" data-type="拒绝">拒绝</button>
+        </div>
+      </label>
+
+      <label class="filter-group">
+        <span>设备</span>
+        <select id="deviceFilter">
+          <option value="">全部设备</option>
+        </select>
+      </label>
+
+      <label class="filter-group">
+        <span>开始日期</span>
+        <input type="date" id="dateFrom" />
+      </label>
+
+      <label class="filter-group">
+        <span>结束日期</span>
+        <input type="date" id="dateTo" />
+      </label>
+
+      <button class="ghost-button reset-filter" id="resetFilter" type="button">清除筛选</button>
+    </section>
+
+    <section class="records-info">
+      <span id="recordCount">加载中…</span>
+    </section>
+
+    <section class="records-table-wrap">
+      <table class="records-table" id="recordsTable">
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>类型</th>
+            <th>设备名称</th>
+            <th>操作人</th>
+            <th>详情</th>
+            <th>照片</th>
+          </tr>
+        </thead>
+        <tbody id="recordsBody">
+          <tr><td colspan="6" class="empty-cell">加载中…</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+  </div>
+
+  <script src="./records.js"></script>
+</body>
+</html>

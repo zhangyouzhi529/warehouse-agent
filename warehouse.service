@@ -1,0 +1,27 @@
+[Unit]
+Description=Warehouse Management System (仓管智能体)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/warehouse
+ExecStart=/opt/warehouse/venv/bin/python server.py
+Restart=always
+RestartSec=5
+
+# 环境变量
+Environment=HOST=0.0.0.0
+Environment=PORT=5000
+Environment=FLASK_DEBUG=0
+Environment=NOTIFY_CHANNEL=feishu
+# 飞书 Webhook (按需修改)
+Environment=FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/YOUR_HOOK_ID
+
+# 安全加固
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

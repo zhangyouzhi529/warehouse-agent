@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>仓管智能体 - 设备状态看板</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="设备管理导航">
+        <div class="brand">
+          <div class="brand-mark">仓</div>
+          <div>
+            <h1>仓管智能体</h1>
+            <p>硬件资产状态中心</p>
+          </div>
+        </div>
+
+        <nav class="nav-list" aria-label="分类筛选">
+          <button class="nav-item is-active" data-filter="全部">
+            <span class="nav-dot all"></span>
+            全部设备
+          </button>
+          <button class="nav-item" data-filter="一体式系统+无人机组">
+            <span class="nav-dot system"></span>
+            系统与无人机
+          </button>
+          <button class="nav-item" data-filter="高光谱相机+环境光">
+            <span class="nav-dot camera"></span>
+            相机与环境光
+          </button>
+          <button class="nav-item" data-filter="反射板+镜头">
+            <span class="nav-dot lens"></span>
+            反射板与镜头
+          </button>
+          <button class="nav-item" data-filter="标定监测仪器+工具">
+            <span class="nav-dot tool"></span>
+            仪器与工具
+          </button>
+          <a class="nav-item" href="/records" style="margin-top: 8px; text-decoration: none;">
+            <span class="nav-dot" style="background: var(--blue);"></span>
+            借还记录查询
+          </a>
+        </nav>
+
+        <div class="agent-card">
+          <span class="mini-label">资产口径</span>
+          <p>数据源：部门硬件资产管理表</p>
+        </div>
+      </aside>
+
+      <main class="content">
+        <section class="topbar">
+          <div>
+            <p class="eyebrow">设备资产看板</p>
+            <h2>部门硬件资产状态</h2>
+          </div>
+          <div class="top-actions">
+            <button class="ghost-button approval-button" id="openApproval" type="button">
+              审批管理
+              <span class="approval-badge" id="approvalBadge">0</span>
+            </button>
+            <button class="ghost-button" id="resetState" type="button">重置状态</button>
+            <button class="ghost-button add-device-btn" id="openAddDevice" type="button">+ 添加设备</button>
+            <button class="secondary-button maintenance-register-btn" id="openMaintenance" type="button">维修登记</button>
+            <button class="secondary-button" id="openReturn" type="button">归还登记</button>
+            <button class="primary-button" id="openBorrow" type="button">借用登记</button>
+          </div>
+        </section>
+
+        <section class="summary-grid" aria-label="设备状态概览">
+          <article class="summary-card total">
+            <span>设备总数</span>
+            <strong id="totalCount">0</strong>
+            <p>来自部门硬件资产表</p>
+          </article>
+          <article class="summary-card available">
+            <span>在库</span>
+            <strong id="availableCount">0</strong>
+            <p>可安排借用</p>
+          </article>
+          <article class="summary-card borrowed">
+            <span>借出</span>
+            <strong id="borrowedCount">0</strong>
+            <p>需关注归还</p>
+          </article>
+          <article class="summary-card maintenance">
+            <span>维护</span>
+            <strong id="maintenanceCount">0</strong>
+            <p>暂不参与借用</p>
+          </article>
+        </section>
+
+        <section class="workspace">
+          <div class="panel device-panel">
+            <div class="panel-head">
+              <div>
+                <h3>设备状态</h3>
+                <p id="filterNote">全部分类</p>
+              </div>
+              <label class="search-box">
+                <span>搜索</span>
+                <input id="searchInput" type="search" placeholder="设备名称、分类或状态" />
+              </label>
+            </div>
+
+            <div class="status-tabs" aria-label="状态筛选">
+              <button class="status-tab is-active" data-status="全部">全部</button>
+              <button class="status-tab" data-status="在库">在库</button>
+              <button class="status-tab" data-status="借出">借出</button>
+              <button class="status-tab" data-status="维护">维护</button>
+            </div>
+
+            <div class="device-grid" id="deviceGrid" aria-live="polite"></div>
+          </div>
+
+          <aside class="activity-panel">
+            <div class="panel">
+              <div class="panel-head compact">
+                <div>
+                  <h3>近期流转</h3>
+                  <p>本页面内记录</p>
+                </div>
+              </div>
+              <ol class="activity-list" id="activityList"></ol>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head compact">
+                <div>
+                  <h3>状态分布</h3>
+                  <p>按当前设备状态统计</p>
+                </div>
+              </div>
+              <div class="status-visual">
+                <div class="ring" id="statusRing" aria-hidden="true"></div>
+                <div class="legend">
+                  <span><i class="legend-dot available"></i>在库</span>
+                  <span><i class="legend-dot borrowed"></i>借出</span>
+                  <span><i class="legend-dot maintenance"></i>维护</span>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </section>
+      </main>
+    </div>
+
+    <dialog class="modal" id="borrowModal">
+      <form class="modal-card" id="borrowForm" method="dialog">
+        <header class="modal-head">
+          <div>
+            <span class="mini-label">借用窗口</span>
+            <h3>设备借用登记</h3>
+          </div>
+          <button class="icon-button" data-close="borrowModal" type="button" aria-label="关闭借用窗口">×</button>
+        </header>
+
+        <div class="form-grid">
+          <label>
+            借用人
+            <input name="borrower" type="text" placeholder="请输入姓名" required />
+          </label>
+          <label>
+            手机号
+            <input name="phone" type="tel" placeholder="接收审批通知" required />
+          </label>
+          <label>
+            借用客户
+            <input name="customer" type="text" placeholder="请输入客户名称" required />
+          </label>
+          <label>
+            借用开始时间
+            <input name="borrowTime" type="datetime-local" required />
+          </label>
+          <label>
+            借用结束时间
+            <input name="borrowEndTime" type="datetime-local" required />
+          </label>
+          <label class="full">
+            借用设备（可多选）
+            <div class="multi-select" id="borrowDeviceSelect">
+              <div class="multi-select-display" id="borrowDeviceDisplay" tabindex="0">
+                <span class="multi-select-placeholder">请选择设备</span>
+                <span class="multi-select-arrow">▾</span>
+              </div>
+              <div class="multi-select-dropdown" id="borrowDeviceDropdown"></div>
+            </div>
+          </label>
+          <label class="full">
+            具体用途
+            <textarea name="purpose" rows="4" placeholder="填写项目、测试、演示或外出用途" required></textarea>
+          </label>
+          <label class="full">
+            借用材料（选填）
+            <input name="attachment" type="file" accept="*/*" />
+          </label>
+        </div>
+
+        <footer class="modal-actions">
+          <button class="ghost-button" data-close="borrowModal" type="button">取消</button>
+          <button class="primary-button" type="submit">确认借用</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog class="modal" id="returnModal">
+      <form class="modal-card" id="returnForm" method="dialog">
+        <header class="modal-head">
+          <div>
+            <span class="mini-label">归还窗口</span>
+            <h3>设备归还登记</h3>
+          </div>
+          <button class="icon-button" data-close="returnModal" type="button" aria-label="关闭归还窗口">×</button>
+        </header>
+
+        <div class="form-grid">
+          <label class="full">
+            归还设备（可多选）
+            <div class="multi-select" id="returnDeviceSelect">
+              <div class="multi-select-display" id="returnDeviceDisplay" tabindex="0">
+                <span class="multi-select-placeholder">请选择设备</span>
+                <span class="multi-select-arrow">▾</span>
+              </div>
+              <div class="multi-select-dropdown" id="returnDeviceDropdown"></div>
+            </div>
+          </label>
+          <label>
+            归还人
+            <input name="returner" type="text" placeholder="请输入姓名" required />
+          </label>
+          <label class="full">
+            归还照片
+            <input name="returnPhoto" type="file" accept="image/*" />
+          </label>
+        </div>
+
+        <footer class="modal-actions">
+          <button class="ghost-button" data-close="returnModal" type="button">取消</button>
+          <button class="secondary-button" type="submit">确认归还</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog class="modal approval-modal" id="approvalModal">
+      <div class="modal-card">
+        <header class="modal-head">
+          <div>
+            <span class="mini-label">管理员面板</span>
+            <h3>借用审批管理</h3>
+          </div>
+          <button class="icon-button" data-close="approvalModal" type="button" aria-label="关闭审批窗口">×</button>
+        </header>
+
+        <div class="approval-tabs">
+          <button class="approval-tab is-active" data-tab="pending">待审批 <span id="pendingTabCount">0</span></button>
+          <button class="approval-tab" data-tab="history">已处理</button>
+        </div>
+
+        <div class="approval-body" id="approvalBody">
+          <div class="empty-state">加载中…</div>
+        </div>
+
+        <footer class="modal-actions">
+          <button class="ghost-button" data-close="approvalModal" type="button">关闭</button>
+        </footer>
+      </div>
+    </dialog>
+
+    <dialog class="modal" id="maintenanceModal">
+      <form class="modal-card" id="maintenanceForm" method="dialog">
+        <header class="modal-head">
+          <div>
+            <span class="mini-label">维修登记</span>
+            <h3>设置维修状态</h3>
+          </div>
+          <button class="icon-button" data-close="maintenanceModal" type="button" aria-label="关闭维修窗口">×</button>
+        </header>
+
+        <div class="form-grid">
+          <label class="full">
+            选定设备
+            <div class="selected-devices-display" id="maintenanceDevicesDisplay"></div>
+          </label>
+          <label class="full">
+            维修原因
+            <textarea name="maintenanceReason" rows="3" placeholder="填写故障描述或维修原因" required></textarea>
+          </label>
+          <label class="full">
+            预计修复时间
+            <input name="estimatedRepairTime" type="datetime-local" />
+          </label>
+        </div>
+
+        <footer class="modal-actions">
+          <button class="ghost-button" data-close="maintenanceModal" type="button">取消</button>
+          <button class="secondary-button" type="submit">确认维修</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog class="modal" id="addDeviceModal">
+      <form class="modal-card" id="addDeviceForm" method="dialog">
+        <header class="modal-head">
+          <div>
+            <span class="mini-label">新设备</span>
+            <h3>添加设备</h3>
+          </div>
+          <button class="icon-button" data-close="addDeviceModal" type="button" aria-label="关闭">×</button>
+        </header>
+
+        <div class="form-grid">
+          <label class="full">
+            设备名称
+            <input name="deviceName" type="text" placeholder="请输入设备名称" required />
+          </label>
+          <label class="full">
+            所属分类
+            <select name="deviceCategory" required>
+              <option value="" disabled selected>请选择分类</option>
+            </select>
+          </label>
+        </div>
+
+        <footer class="modal-actions">
+          <button class="ghost-button" data-close="addDeviceModal" type="button">取消</button>
+          <button class="primary-button" type="submit">确认添加</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
