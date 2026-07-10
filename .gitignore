@@ -34,3 +34,6 @@ uploads/*
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Local git worktrees
+.worktrees/
