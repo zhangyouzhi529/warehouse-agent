@@ -420,30 +420,6 @@ function renderDevices() {
     category.textContent = device.category;
     body.append(title, category);
 
-    // 预约标识（设备有预约时间段时显示）
-    if (device.reservation) {
-      const reservationBadge = document.createElement("div");
-      reservationBadge.className = "reservation-badge";
-      reservationBadge.title = "点击查看预约详情";
-      reservationBadge.innerHTML = `<span class="reservation-icon">&#128197;</span> 预约中`;
-      reservationBadge.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const r = device.reservation;
-        let timeText = "";
-        if (r.borrowStartTime && r.borrowEndTime) {
-          timeText = `${formatTime(r.borrowStartTime)} ~ ${formatTime(r.borrowEndTime)}`;
-        } else if (r.borrowStartTime) {
-          timeText = formatTime(r.borrowStartTime);
-        } else {
-          timeText = "未指定时段";
-        }
-        showToast(
-          `借用人：${r.borrower || "-"}\n客户：${r.customer || "-"}\n借用时间：${timeText}\n用途：${r.purpose || "-"}`
-        );
-      });
-      body.append(reservationBadge);
-    }
-
     // 维修信息标识
     if (device.status === "维护" && device.maintenanceInfo) {
       const maintenanceBadge = document.createElement("div");
@@ -472,7 +448,7 @@ function renderDevices() {
     action.className = "card-action";
     action.type = "button";
 
-    if (device.status === "在库" && !device.reservation) {
+    if (device.status === "在库") {
       action.textContent = "借";
       action.title = "选定此设备用于借用";
     } else if (device.status === "借出") {
@@ -538,7 +514,7 @@ function renderDevices() {
 }
 
 function renderOptions() {
-  const borrowableDevices = state.devices.filter((d) => d.status === "在库" && !d.reservation);
+  const borrowableDevices = state.devices.filter((d) => d.status === "在库");
   const returnableDevices = state.devices.filter((d) => d.status === "借出");
   borrowMulti.populate(borrowableDevices);
   returnMulti.populate(returnableDevices);
@@ -790,7 +766,7 @@ function openBorrowModal() {
   // 过滤出可用于借用的选定设备
   borrowSelectedIds = selectedIds.filter((id) => {
     const d = state.devices.find((x) => x.id === id);
-    return d && d.status === "在库" && !d.reservation && selectedModes[id] === "borrow";
+    return d && d.status === "在库" && selectedModes[id] === "borrow";
   });
   renderOptions();
   elements.borrowForm.reset();
@@ -816,10 +792,10 @@ function openReturnModal() {
 }
 
 function openMaintenanceModal() {
-  // 过滤出可用于维修的选定设备（在库且无预约）
+  // 过滤出可用于维修的选定设备（在库）
   const validIds = selectedIds.filter((id) => {
     const d = state.devices.find((x) => x.id === id);
-    return d && d.status === "在库" && !d.reservation && selectedModes[id] === "maintenance";
+    return d && d.status === "在库" && selectedModes[id] === "maintenance";
   });
   if (validIds.length === 0) {
     showToast("请先在设备列表中选定可维修的设备");
@@ -934,7 +910,7 @@ elements.searchInput.addEventListener("input", (event) => {
 document.querySelector("#openBorrow").addEventListener("click", () => {
   const borrowableSelected = selectedIds.filter((id) => {
     const d = state.devices.find((x) => x.id === id);
-    return d && d.status === "在库" && !d.reservation && selectedModes[id] === "borrow";
+    return d && d.status === "在库" && selectedModes[id] === "borrow";
   });
   if (borrowableSelected.length === 0) {
     showToast("请先在设备列表中点击「借」选定要借用的设备");
@@ -958,7 +934,7 @@ document.querySelector("#openReturn").addEventListener("click", () => {
 document.querySelector("#openMaintenance").addEventListener("click", () => {
   const maintenanceSelected = selectedIds.filter((id) => {
     const d = state.devices.find((x) => x.id === id);
-    return d && d.status === "在库" && !d.reservation && selectedModes[id] === "maintenance";
+    return d && d.status === "在库" && selectedModes[id] === "maintenance";
   });
   if (maintenanceSelected.length === 0) {
     showToast("请先在设备列表中点击「维」选定要维修的设备");

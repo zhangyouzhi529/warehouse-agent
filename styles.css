@@ -1206,32 +1206,6 @@ button {
   flex-shrink: 0;
 }
 
-/* ── 预约标识 ───────────────────────────────────────────────────── */
-
-.reservation-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--amber-soft);
-  color: #855719;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-  width: fit-content;
-  transition: background 0.16s ease;
-}
-
-.reservation-badge:hover {
-  background: #f0dfc0;
-}
-
-.reservation-icon {
-  font-size: 12px;
-}
-
 /* ── 维修标识 ───────────────────────────────────────────────────── */
 
 .maintenance-badge {
