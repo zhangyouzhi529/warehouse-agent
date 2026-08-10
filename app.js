@@ -6,23 +6,41 @@
 const state = {
   devices: [],
   activities: [],
-  requests: [],
   category: "全部",
   status: "全部",
   search: "",
-  approvalTab: "pending",  // "pending" | "history"
 };
 
 // 设备选定状态（点击卡片按钮切换）
 let selectedIds = [];
+let selectedModes = {};
 // 借用表单多选
 let borrowSelectedIds = [];
 // 归还表单多选
 let returnSelectedIds = [];
+let activeReturnGroupId = "";
+const recordsFilters = {
+  type: "全部",
+  device: "",
+  dateFrom: "",
+  dateTo: "",
+};
 
 function clearSelection() {
   selectedIds = [];
+  selectedModes = {};
   renderDevices();
+}
+
+function toggleSelection(deviceId, mode) {
+  const idx = selectedIds.indexOf(deviceId);
+  if (idx >= 0 && selectedModes[deviceId] === mode) {
+    selectedIds.splice(idx, 1);
+    delete selectedModes[deviceId];
+  } else {
+    if (idx < 0) selectedIds.push(deviceId);
+    selectedModes[deviceId] = mode;
+  }
 }
 
 const elements = {
@@ -40,10 +58,6 @@ const elements = {
   returnForm: document.querySelector("#returnForm"),
   activityList: document.querySelector("#activityList"),
   toast: document.querySelector("#toast"),
-  approvalModal: document.querySelector("#approvalModal"),
-  approvalBody: document.querySelector("#approvalBody"),
-  approvalBadge: document.querySelector("#approvalBadge"),
-  pendingTabCount: document.querySelector("#pendingTabCount"),
   maintenanceModal: document.querySelector("#maintenanceModal"),
   maintenanceForm: document.querySelector("#maintenanceForm"),
   maintenanceDevicesDisplay: document.querySelector("#maintenanceDevicesDisplay"),
@@ -55,6 +69,12 @@ const elements = {
   borrowDeviceDropdown: document.querySelector("#borrowDeviceDropdown"),
   addDeviceModal: document.querySelector("#addDeviceModal"),
   addDeviceForm: document.querySelector("#addDeviceForm"),
+  recordsModal: document.querySelector("#recordsModal"),
+  recordsBody: document.querySelector("#recordsBody"),
+  recordCount: document.querySelector("#recordCount"),
+  deviceFilter: document.querySelector("#deviceFilter"),
+  dateFrom: document.querySelector("#dateFrom"),
+  dateTo: document.querySelector("#dateTo"),
 };
 
 // ── 通用多选组件 ──────────────────────────────────────────────────────
@@ -202,31 +222,6 @@ async function apiReturn(formData) {
   return res.json();
 }
 
-async function apiReset() {
-  const res = await fetch("/api/reset", { method: "POST" });
-  return res.json();
-}
-
-async function apiGetRequests() {
-  const res = await fetch("/api/requests");
-  const data = await res.json();
-  state.requests = data.requests;
-}
-
-async function apiApprove(requestId) {
-  const res = await fetch(`/api/approve/${requestId}`, { method: "POST" });
-  return res.json();
-}
-
-async function apiReject(requestId, reason) {
-  const res = await fetch(`/api/reject/${requestId}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ reason }),
-  });
-  return res.json();
-}
-
 async function apiMaintenance(payload) {
   const res = await fetch("/api/maintenance", {
     method: "POST",
@@ -320,7 +315,6 @@ function showToast(message) {
   // 关闭所有弹窗，确保 toast 不被 dialog 遮挡
   if (elements.borrowModal.open) elements.borrowModal.close();
   if (elements.returnModal.open) elements.returnModal.close();
-  if (elements.approvalModal.open) elements.approvalModal.close();
   if (elements.maintenanceModal && elements.maintenanceModal.open) elements.maintenanceModal.close();
 
   clearTimeout(toastTimer);
@@ -377,7 +371,11 @@ function renderDevices() {
   visibleDevices.forEach((device) => {
     const card = document.createElement("article");
     card.className = "device-card";
-    if (selectedIds.includes(device.id)) card.classList.add("is-selected");
+    if (selectedIds.includes(device.id)) {
+      card.classList.add("is-selected");
+      const mode = selectedModes[device.id];
+      if (mode) card.classList.add(`is-selected-${mode}`);
+    }
 
     // 删除按钮（悬停显示）
     const deleteBtn = document.createElement("button");
@@ -402,6 +400,7 @@ function renderDevices() {
         }
         showToast(result.message || `已删除设备「${device.name}」`);
         selectedIds = selectedIds.filter((id) => id !== device.id);
+        delete selectedModes[device.id];
         await refreshData();
       } catch (err) {
         showToast("删除失败，请重试");
@@ -476,7 +475,7 @@ function renderDevices() {
     if (device.status === "在库" && !device.reservation) {
       action.textContent = "借";
       action.title = "选定此设备用于借用";
-    } else if (device.status === "借出" || (device.status === "在库" && device.reservation)) {
+    } else if (device.status === "借出") {
       action.textContent = "还";
       action.title = "选定此设备用于归还";
     } else if (device.status === "维护") {
@@ -509,12 +508,7 @@ function renderDevices() {
         }
       } else {
         // 其他设备：切换选定状态
-        const idx = selectedIds.indexOf(device.id);
-        if (idx >= 0) {
-          selectedIds.splice(idx, 1);
-        } else {
-          selectedIds.push(device.id);
-        }
+        toggleSelection(device.id, device.status === "借出" ? "return" : "borrow");
         renderDevices();
       }
     });
@@ -530,12 +524,7 @@ function renderDevices() {
       maintBtn.title = "选定此设备用于维修登记";
       maintBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        const idx = selectedIds.indexOf(device.id);
-        if (idx >= 0) {
-          selectedIds.splice(idx, 1);
-        } else {
-          selectedIds.push(device.id);
-        }
+        toggleSelection(device.id, "maintenance");
         renderDevices();
       });
       meta.append(maintBtn);
@@ -550,9 +539,7 @@ function renderDevices() {
 
 function renderOptions() {
   const borrowableDevices = state.devices.filter((d) => d.status === "在库" && !d.reservation);
-  const returnableDevices = state.devices.filter(
-    (d) => d.status === "借出" || (d.status === "在库" && d.reservation)
-  );
+  const returnableDevices = state.devices.filter((d) => d.status === "借出");
   borrowMulti.populate(borrowableDevices);
   returnMulti.populate(returnableDevices);
 }
@@ -594,9 +581,6 @@ function renderActivities() {
       if (activity.detail) text += `（${activity.detail}）`;
     } else if (activity.action === "归还") {
       text = `${activity.person} 归还了 ${activity.deviceName}`;
-    } else if (activity.action === "拒绝") {
-      text = `拒绝了 ${activity.person} 对 ${activity.deviceName} 的借用申请`;
-      if (activity.detail) text += `（${activity.detail}）`;
     } else {
       text = `${activity.action}: ${activity.deviceName} - ${activity.person}`;
       if (activity.detail) text += ` ${activity.detail}`;
@@ -624,12 +608,180 @@ function renderActivities() {
   });
 }
 
+// ── 借还记录弹窗 ─────────────────────────────────────────────────────
+
+function populateRecordDeviceFilter() {
+  const current = elements.deviceFilter.value;
+  elements.deviceFilter.replaceChildren();
+
+  const allOption = document.createElement("option");
+  allOption.value = "";
+  allOption.textContent = "全部设备";
+  elements.deviceFilter.append(allOption);
+
+  const names = [...new Set(state.devices.map((d) => d.name))].sort();
+  names.forEach((name) => {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    elements.deviceFilter.append(option);
+  });
+
+  elements.deviceFilter.value = current;
+}
+
+function getFilteredRecords() {
+  return state.activities.filter((record) => {
+    if (recordsFilters.type !== "全部" && record.action !== recordsFilters.type) return false;
+    if (recordsFilters.device && !(record.deviceName || "").includes(recordsFilters.device)) return false;
+
+    if (recordsFilters.dateFrom || recordsFilters.dateTo) {
+      const recordDate = record.time ? record.time.substring(0, 10) : "";
+      if (recordsFilters.dateFrom && recordDate < recordsFilters.dateFrom) return false;
+      if (recordsFilters.dateTo && recordDate > recordsFilters.dateTo) return false;
+    }
+
+    return true;
+  });
+}
+
+function renderRecords() {
+  const filtered = getFilteredRecords();
+  elements.recordsBody.replaceChildren();
+  elements.recordCount.textContent = `共 ${filtered.length} 条记录（总计 ${state.activities.length} 条）`;
+
+  if (filtered.length === 0) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 7;
+    cell.className = "empty-cell";
+    cell.textContent = state.activities.length === 0 ? "暂无借还记录" : "没有匹配的记录，请调整筛选条件";
+    row.append(cell);
+    elements.recordsBody.append(row);
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  filtered.forEach((record) => {
+    const row = document.createElement("tr");
+
+    const timeCell = document.createElement("td");
+    timeCell.textContent = formatTime(record.time);
+    timeCell.style.whiteSpace = "nowrap";
+    row.append(timeCell);
+
+    const actionCell = document.createElement("td");
+    const badge = document.createElement("span");
+    const badgeClass = { "借用": "borrow", "归还": "return", "维修": "maintenance", "维修完成": "maintenance" };
+    badge.className = `action-badge ${badgeClass[record.action] || "borrow"}`;
+    badge.textContent = record.action;
+    actionCell.append(badge);
+    row.append(actionCell);
+
+    const deviceCell = document.createElement("td");
+    deviceCell.textContent = record.deviceName || "-";
+    deviceCell.style.fontWeight = "600";
+    row.append(deviceCell);
+
+    const personCell = document.createElement("td");
+    personCell.textContent = record.person || "-";
+    row.append(personCell);
+
+    const detailCell = document.createElement("td");
+    detailCell.className = "detail-text";
+    detailCell.textContent = record.detail || "-";
+    row.append(detailCell);
+
+    const photoCell = document.createElement("td");
+    if (record.photo) {
+      const link = document.createElement("a");
+      link.href = `/uploads/${record.photo}`;
+      link.target = "_blank";
+      link.className = "photo-link";
+      link.textContent = "查看";
+      photoCell.append(link);
+    } else {
+      photoCell.textContent = "-";
+    }
+    row.append(photoCell);
+
+    const returnCell = document.createElement("td");
+    if (record.action === "借用" && record.returnable && record.returnDeviceIds?.length) {
+      const button = document.createElement("button");
+      button.className = "record-return-button";
+      button.type = "button";
+      button.textContent = "归还";
+      button.addEventListener("click", () => beginReturnFromRecord(record));
+      returnCell.append(button);
+    } else if (record.action === "借用") {
+      returnCell.textContent = "已归还";
+      returnCell.className = "record-return-done";
+    } else {
+      returnCell.textContent = "-";
+    }
+    row.append(returnCell);
+
+    fragment.append(row);
+  });
+
+  elements.recordsBody.append(fragment);
+}
+
+async function openRecordsModal() {
+  elements.recordsBody.innerHTML = '<tr><td colspan="7" class="empty-cell">加载中…</td></tr>';
+  elements.recordCount.textContent = "加载中…";
+  elements.recordsModal.showModal();
+  await Promise.all([apiGetDevices(), apiGetActivities()]);
+  populateRecordDeviceFilter();
+  renderRecords();
+}
+
+function beginReturnFromRecord(record) {
+  returnSelectedIds = [...(record.returnDeviceIds || [])];
+  activeReturnGroupId = record.groupId || "";
+  elements.returnForm.reset();
+  returnMulti.renderDisplay();
+  if (elements.recordsModal.open) elements.recordsModal.close();
+  elements.returnModal.showModal();
+}
+
+function exportRecordsCsv() {
+  const filtered = getFilteredRecords();
+  if (filtered.length === 0) {
+    showToast("当前没有可导出的记录");
+    return;
+  }
+
+  const header = "时间,类型,设备名称,操作人,详情,照片,归还状态\n";
+  const rows = filtered.map((record) => {
+    const fields = [
+      formatTime(record.time),
+      record.action || "",
+      record.deviceName || "",
+      record.person || "",
+      (record.detail || "").replace(/"/g, '""'),
+      record.photo || "",
+      record.action === "借用" ? (record.returnable ? "待归还" : "已归还") : "",
+    ];
+    return fields.map((field) => `"${field}"`).join(",");
+  });
+
+  const blob = new Blob(["\uFEFF" + header + rows.join("\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `借还记录_${new Date().toISOString().substring(0, 10)}.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 function render() {
   renderSummary();
   renderDevices();
   renderOptions();
   renderActivities();
-  updateApprovalBadge();
 }
 
 // ── 弹窗 ─────────────────────────────────────────────────────────────
@@ -638,7 +790,7 @@ function openBorrowModal() {
   // 过滤出可用于借用的选定设备
   borrowSelectedIds = selectedIds.filter((id) => {
     const d = state.devices.find((x) => x.id === id);
-    return d && d.status === "在库" && !d.reservation;
+    return d && d.status === "在库" && !d.reservation && selectedModes[id] === "borrow";
   });
   renderOptions();
   elements.borrowForm.reset();
@@ -652,9 +804,10 @@ function openBorrowModal() {
 
 function openReturnModal() {
   // 过滤出可用于归还的选定设备
+  activeReturnGroupId = "";
   returnSelectedIds = selectedIds.filter((id) => {
     const d = state.devices.find((x) => x.id === id);
-    return d && (d.status === "借出" || (d.status === "在库" && d.reservation));
+    return d && d.status === "借出" && selectedModes[id] === "return";
   });
   renderOptions();
   elements.returnForm.reset();
@@ -666,7 +819,7 @@ function openMaintenanceModal() {
   // 过滤出可用于维修的选定设备（在库且无预约）
   const validIds = selectedIds.filter((id) => {
     const d = state.devices.find((x) => x.id === id);
-    return d && d.status === "在库" && !d.reservation;
+    return d && d.status === "在库" && !d.reservation && selectedModes[id] === "maintenance";
   });
   if (validIds.length === 0) {
     showToast("请先在设备列表中选定可维修的设备");
@@ -703,14 +856,63 @@ function openMaintenanceModal() {
 // ── 事件绑定 ─────────────────────────────────────────────────────────
 
 // 侧栏分类导航
-document.querySelectorAll(".nav-item").forEach((button) => {
+document.querySelectorAll(".nav-item[data-filter]").forEach((button) => {
   button.addEventListener("click", () => {
-    document.querySelectorAll(".nav-item").forEach((item) => item.classList.remove("is-active"));
+    document.querySelectorAll(".nav-item[data-filter]").forEach((item) => item.classList.remove("is-active"));
     button.classList.add("is-active");
     state.category = button.dataset.filter;
     renderDevices();
   });
 });
+
+document.querySelector("#openRecords").addEventListener("click", () => {
+  openRecordsModal().catch((err) => {
+    elements.recordsBody.innerHTML =
+      '<tr><td colspan="7" class="empty-cell">加载失败，请确保后端服务已启动</td></tr>';
+    elements.recordCount.textContent = "加载失败";
+    console.error(err);
+  });
+});
+
+document.querySelectorAll(".type-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".type-tab").forEach((item) => item.classList.remove("is-active"));
+    tab.classList.add("is-active");
+    recordsFilters.type = tab.dataset.type;
+    renderRecords();
+  });
+});
+
+elements.deviceFilter.addEventListener("change", () => {
+  recordsFilters.device = elements.deviceFilter.value;
+  renderRecords();
+});
+
+elements.dateFrom.addEventListener("change", () => {
+  recordsFilters.dateFrom = elements.dateFrom.value;
+  renderRecords();
+});
+
+elements.dateTo.addEventListener("change", () => {
+  recordsFilters.dateTo = elements.dateTo.value;
+  renderRecords();
+});
+
+document.querySelector("#resetFilter").addEventListener("click", () => {
+  recordsFilters.type = "全部";
+  recordsFilters.device = "";
+  recordsFilters.dateFrom = "";
+  recordsFilters.dateTo = "";
+
+  document.querySelectorAll(".type-tab").forEach((tab) => tab.classList.remove("is-active"));
+  document.querySelector('.type-tab[data-type="全部"]').classList.add("is-active");
+  elements.deviceFilter.value = "";
+  elements.dateFrom.value = "";
+  elements.dateTo.value = "";
+  renderRecords();
+});
+
+document.querySelector("#exportCsv").addEventListener("click", exportRecordsCsv);
 
 // 状态筛选标签
 document.querySelectorAll(".status-tab").forEach((button) => {
@@ -732,7 +934,7 @@ elements.searchInput.addEventListener("input", (event) => {
 document.querySelector("#openBorrow").addEventListener("click", () => {
   const borrowableSelected = selectedIds.filter((id) => {
     const d = state.devices.find((x) => x.id === id);
-    return d && d.status === "在库" && !d.reservation;
+    return d && d.status === "在库" && !d.reservation && selectedModes[id] === "borrow";
   });
   if (borrowableSelected.length === 0) {
     showToast("请先在设备列表中点击「借」选定要借用的设备");
@@ -744,7 +946,7 @@ document.querySelector("#openBorrow").addEventListener("click", () => {
 document.querySelector("#openReturn").addEventListener("click", () => {
   const returnableSelected = selectedIds.filter((id) => {
     const d = state.devices.find((x) => x.id === id);
-    return d && (d.status === "借出" || (d.status === "在库" && d.reservation));
+    return d && d.status === "借出" && selectedModes[id] === "return";
   });
   if (returnableSelected.length === 0) {
     showToast("请先在设备列表中点击「还」选定要归还的设备");
@@ -756,7 +958,7 @@ document.querySelector("#openReturn").addEventListener("click", () => {
 document.querySelector("#openMaintenance").addEventListener("click", () => {
   const maintenanceSelected = selectedIds.filter((id) => {
     const d = state.devices.find((x) => x.id === id);
-    return d && d.status === "在库" && !d.reservation;
+    return d && d.status === "在库" && !d.reservation && selectedModes[id] === "maintenance";
   });
   if (maintenanceSelected.length === 0) {
     showToast("请先在设备列表中点击「维」选定要维修的设备");
@@ -772,7 +974,7 @@ document.querySelectorAll("[data-close]").forEach((button) => {
   });
 });
 
-// 借用表单提交（支持多设备选择，提交申请等待审批，支持文件上传）
+// 借用表单提交（支持多设备选择，提交后立即借出）
 elements.borrowForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
@@ -808,7 +1010,7 @@ elements.borrowForm.addEventListener("submit", async (event) => {
     }
 
     elements.borrowModal.close();
-    showToast(result.message || "借用申请已提交，等待管理员审批");
+    showToast(result.message || "设备已借出");
     borrowSelectedIds = [];
     clearSelection();
     await refreshData();
@@ -821,7 +1023,7 @@ elements.borrowForm.addEventListener("submit", async (event) => {
   }
 });
 
-// 归还表单提交（支持多设备整组归还）
+// 归还表单提交（支持多设备一次归还）
 elements.returnForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
@@ -835,23 +1037,23 @@ elements.returnForm.addEventListener("submit", async (event) => {
     showToast("请填写归还人姓名");
     return;
   }
+  const photoFile = elements.returnForm.elements.returnPhoto.files[0];
+  if (!photoFile) {
+    showToast("请上传归还照片");
+    return;
+  }
 
   const submitBtn = elements.returnForm.querySelector('[type="submit"]');
   submitBtn.disabled = true;
   submitBtn.textContent = "提交中…";
 
   try {
-    // 逐个归还设备（后端会自动处理同组设备）
-    let lastResult;
-    for (const deviceId of returnSelectedIds) {
-      const fd = new FormData();
-      fd.append("deviceId", deviceId);
-      fd.append("returner", returner);
-      const photoFile = elements.returnForm.elements.returnPhoto.files[0];
-      if (photoFile) fd.append("returnPhoto", photoFile);
-      lastResult = await apiReturn(fd);
-      if (lastResult.error) break;
-    }
+    const fd = new FormData();
+    fd.append("deviceIds", JSON.stringify(returnSelectedIds));
+    if (activeReturnGroupId) fd.append("groupId", activeReturnGroupId);
+    fd.append("returner", returner);
+    fd.append("returnPhoto", photoFile);
+    const lastResult = await apiReturn(fd);
 
     if (lastResult.error) {
       showToast(lastResult.error);
@@ -861,6 +1063,7 @@ elements.returnForm.addEventListener("submit", async (event) => {
     elements.returnModal.close();
     showToast(lastResult.message || "设备已登记为在库");
     returnSelectedIds = [];
+    activeReturnGroupId = "";
     clearSelection();
     await refreshData();
   } catch (err) {
@@ -870,228 +1073,6 @@ elements.returnForm.addEventListener("submit", async (event) => {
     submitBtn.disabled = false;
     submitBtn.textContent = "确认归还";
   }
-});
-
-// 重置状态
-document.querySelector("#resetState").addEventListener("click", async () => {
-  if (!confirm("确定要重置所有设备状态和活动记录吗？")) return;
-
-  try {
-    const result = await apiReset();
-    if (result.success) {
-      state.devices = result.devices;
-      state.activities = [];
-      state.requests = [];
-      render();
-      showToast("已恢复为 Excel 初始状态");
-    }
-  } catch (err) {
-    showToast("重置失败，请检查网络连接");
-    console.error(err);
-  }
-});
-
-// ── 审批管理 ─────────────────────────────────────────────────────────
-
-function getPendingCount() {
-  // Count unique groups with pending status
-  const pendingGroups = new Set();
-  state.requests.forEach((r) => {
-    if (r.status === "待审批") {
-      pendingGroups.add(r.groupId || r.id);
-    }
-  });
-  return pendingGroups.size;
-}
-
-function updateApprovalBadge() {
-  const count = getPendingCount();
-  elements.approvalBadge.textContent = count;
-  if (count > 0) {
-    elements.approvalBadge.classList.add("has-pending");
-  } else {
-    elements.approvalBadge.classList.remove("has-pending");
-  }
-  elements.pendingTabCount.textContent = count;
-}
-
-function renderApprovalPanel() {
-  const body = elements.approvalBody;
-  body.replaceChildren();
-
-  const filteredRequests = state.requests.filter((r) => {
-    if (state.approvalTab === "pending") return r.status === "待审批";
-    return r.status === "已批准" || r.status === "已拒绝" || r.status === "已归还";
-  });
-
-  // Group requests by groupId
-  const groupMap = {};
-  filteredRequests.forEach((req) => {
-    const gid = req.groupId || req.id;
-    if (!groupMap[gid]) groupMap[gid] = [];
-    groupMap[gid].push(req);
-  });
-
-  const groups = Object.values(groupMap);
-
-  if (groups.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "empty-state";
-    empty.textContent = state.approvalTab === "pending" ? "暂无待审批的借用申请" : "暂无已处理的申请";
-    body.append(empty);
-    return;
-  }
-
-  groups.forEach((groupReqs) => {
-    const firstReq = groupReqs[0];
-    const deviceNames = groupReqs.map((r) => r.deviceName).join("、");
-    const card = document.createElement("div");
-    card.className = "request-card";
-
-    // 头部：设备名 + 状态标签
-    const header = document.createElement("div");
-    header.className = "request-header";
-    const deviceName = document.createElement("h4");
-    deviceName.className = "request-device";
-    deviceName.textContent = deviceNames;
-    const statusSpan = document.createElement("span");
-    const statusMap = { "待审批": "pending", "已批准": "approved", "已拒绝": "rejected", "已归还": "approved" };
-    statusSpan.className = `request-status ${statusMap[firstReq.status] || "pending"}`;
-    statusSpan.textContent = firstReq.status;
-    header.append(deviceName, statusSpan);
-    card.append(header);
-
-    // 设备列表（如果多于1台）
-    if (groupReqs.length > 1) {
-      const deviceList = document.createElement("div");
-      deviceList.className = "request-device-list";
-      deviceList.textContent = `设备：${deviceNames}（共 ${groupReqs.length} 台）`;
-      card.append(deviceList);
-    }
-
-    // 详情
-    const details = document.createElement("dl");
-    details.className = "request-details";
-    const fields = [
-      ["申请人", firstReq.borrower],
-      ["手机号", firstReq.phone],
-      ["客户", firstReq.customer],
-      ["借用时间", firstReq.borrowEndTime
-        ? `${formatTime(firstReq.borrowTime)} ~ ${formatTime(firstReq.borrowEndTime)}`
-        : (firstReq.borrowTime ? formatTime(firstReq.borrowTime) : "-")],
-      ["提交时间", formatTime(firstReq.time)],
-    ];
-    fields.forEach(([label, value]) => {
-      const dt = document.createElement("dt");
-      dt.textContent = label;
-      const dd = document.createElement("dd");
-      dd.textContent = value || "-";
-      details.append(dt, dd);
-    });
-    // 用途跨两列
-    const purposeDt = document.createElement("dt");
-    purposeDt.textContent = "用途";
-    purposeDt.style.gridColumn = "1";
-    const purposeDd = document.createElement("dd");
-    purposeDd.textContent = firstReq.purpose || "-";
-    purposeDd.style.gridColumn = "2";
-    details.append(purposeDt, purposeDd);
-
-    // 附件（如果有）
-    if (firstReq.attachment) {
-      const attachDt = document.createElement("dt");
-      attachDt.textContent = "附件";
-      attachDt.style.gridColumn = "1";
-      const attachDd = document.createElement("dd");
-      attachDd.style.gridColumn = "2";
-      const attachLink = document.createElement("a");
-      attachLink.href = `/uploads/${firstReq.attachment}`;
-      attachLink.target = "_blank";
-      attachLink.textContent = "查看文件";
-      attachLink.style.color = "var(--blue)";
-      attachDd.append(attachLink);
-      details.append(attachDt, attachDd);
-    }
-
-    card.append(details);
-
-    // 操作按钮（仅待审批状态显示）
-    if (firstReq.status === "待审批") {
-      const actions = document.createElement("div");
-      actions.className = "request-actions";
-
-      const rejectBtn = document.createElement("button");
-      rejectBtn.className = "reject-btn";
-      rejectBtn.textContent = "拒绝";
-      rejectBtn.addEventListener("click", async () => {
-        const reason = prompt("请输入拒绝原因（可选）：");
-        if (reason === null) return;
-        rejectBtn.disabled = true;
-        rejectBtn.textContent = "处理中…";
-        try {
-          const result = await apiReject(firstReq.id, reason);
-          if (result.error) {
-            showToast(result.error);
-            return;
-          }
-          showToast(result.message || `已拒绝 ${firstReq.borrower} 的借用申请`);
-          await refreshData();
-        } catch (err) {
-          showToast("操作失败，请重试");
-          console.error(err);
-        } finally {
-          rejectBtn.disabled = false;
-          rejectBtn.textContent = "拒绝";
-        }
-      });
-
-      const approveBtn = document.createElement("button");
-      approveBtn.className = "approve-btn";
-      const deviceCountText = groupReqs.length > 1 ? ` ${groupReqs.length} 台设备` : `「${firstReq.deviceName}」`;
-      approveBtn.textContent = `批准借出${groupReqs.length > 1 ? ` (${groupReqs.length}台)` : ""}`;
-      approveBtn.addEventListener("click", async () => {
-        if (!confirm(`确认批准 ${firstReq.borrower} 借用${deviceCountText}？`)) return;
-        approveBtn.disabled = true;
-        approveBtn.textContent = "处理中…";
-        try {
-          const result = await apiApprove(firstReq.id);
-          if (result.error) {
-            showToast(result.error);
-            return;
-          }
-          showToast(result.message || `已批准借出给 ${firstReq.borrower}`);
-          await refreshData();
-        } catch (err) {
-          showToast("操作失败，请重试");
-          console.error(err);
-        } finally {
-          approveBtn.disabled = false;
-          approveBtn.textContent = `批准借出${groupReqs.length > 1 ? ` (${groupReqs.length}台)` : ""}`;
-        }
-      });
-
-      actions.append(rejectBtn, approveBtn);
-      card.append(actions);
-    }
-
-    body.append(card);
-  });
-}
-
-// 审批弹窗标签切换
-document.querySelectorAll(".approval-tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".approval-tab").forEach((t) => t.classList.remove("is-active"));
-    tab.classList.add("is-active");
-    state.approvalTab = tab.dataset.tab;
-    renderApprovalPanel();
-  });
-});
-
-// 打开审批弹窗
-document.querySelector("#openApproval").addEventListener("click", () => {
-  renderApprovalPanel();
-  elements.approvalModal.showModal();
 });
 
 // ── 设备维修 ─────────────────────────────────────────────────────────
@@ -1196,7 +1177,7 @@ elements.addDeviceForm.addEventListener("submit", async (event) => {
 // ── 数据刷新 ─────────────────────────────────────────────────────────
 
 async function refreshData() {
-  await Promise.all([apiGetDevices(), apiGetActivities(), apiGetRequests()]);
+  await Promise.all([apiGetDevices(), apiGetActivities()]);
   render();
 }
 

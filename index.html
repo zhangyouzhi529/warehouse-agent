@@ -38,10 +38,10 @@
             <span class="nav-dot tool"></span>
             仪器与工具
           </button>
-          <a class="nav-item" href="/records" style="margin-top: 8px; text-decoration: none;">
+          <button class="nav-item" id="openRecords" type="button" style="margin-top: 8px;">
             <span class="nav-dot" style="background: var(--blue);"></span>
             借还记录查询
-          </a>
+          </button>
         </nav>
 
         <div class="agent-card">
@@ -57,11 +57,6 @@
             <h2>部门硬件资产状态</h2>
           </div>
           <div class="top-actions">
-            <button class="ghost-button approval-button" id="openApproval" type="button">
-              审批管理
-              <span class="approval-badge" id="approvalBadge">0</span>
-            </button>
-            <button class="ghost-button" id="resetState" type="button">重置状态</button>
             <button class="ghost-button add-device-btn" id="openAddDevice" type="button">+ 添加设备</button>
             <button class="secondary-button maintenance-register-btn" id="openMaintenance" type="button">维修登记</button>
             <button class="secondary-button" id="openReturn" type="button">归还登记</button>
@@ -164,7 +159,7 @@
           </label>
           <label>
             手机号
-            <input name="phone" type="tel" placeholder="接收审批通知" required />
+            <input name="phone" type="tel" placeholder="请输入联系电话" required />
           </label>
           <label>
             借用客户
@@ -232,7 +227,7 @@
           </label>
           <label class="full">
             归还照片
-            <input name="returnPhoto" type="file" accept="image/*" />
+            <input name="returnPhoto" type="file" accept="image/*" required />
           </label>
         </div>
 
@@ -241,31 +236,6 @@
           <button class="secondary-button" type="submit">确认归还</button>
         </footer>
       </form>
-    </dialog>
-
-    <dialog class="modal approval-modal" id="approvalModal">
-      <div class="modal-card">
-        <header class="modal-head">
-          <div>
-            <span class="mini-label">管理员面板</span>
-            <h3>借用审批管理</h3>
-          </div>
-          <button class="icon-button" data-close="approvalModal" type="button" aria-label="关闭审批窗口">×</button>
-        </header>
-
-        <div class="approval-tabs">
-          <button class="approval-tab is-active" data-tab="pending">待审批 <span id="pendingTabCount">0</span></button>
-          <button class="approval-tab" data-tab="history">已处理</button>
-        </div>
-
-        <div class="approval-body" id="approvalBody">
-          <div class="empty-state">加载中…</div>
-        </div>
-
-        <footer class="modal-actions">
-          <button class="ghost-button" data-close="approvalModal" type="button">关闭</button>
-        </footer>
-      </div>
     </dialog>
 
     <dialog class="modal" id="maintenanceModal">
@@ -328,6 +298,74 @@
           <button class="primary-button" type="submit">确认添加</button>
         </footer>
       </form>
+    </dialog>
+
+    <dialog class="modal records-modal" id="recordsModal">
+      <div class="modal-card records-modal-card">
+        <header class="modal-head records-modal-head">
+          <div>
+            <span class="mini-label">数据查询</span>
+            <h3>借还记录</h3>
+          </div>
+          <div class="records-head-actions">
+            <button class="ghost-button" id="exportCsv" type="button">导出 CSV</button>
+            <button class="icon-button" data-close="recordsModal" type="button" aria-label="关闭借还记录">×</button>
+          </div>
+        </header>
+
+        <section class="records-filter-bar">
+          <label class="records-filter-group">
+            <span>类型</span>
+            <div class="type-tabs">
+              <button class="type-tab is-active" data-type="全部" type="button">全部</button>
+              <button class="type-tab" data-type="借用" type="button">借用</button>
+              <button class="type-tab" data-type="归还" type="button">归还</button>
+            </div>
+          </label>
+
+          <label class="records-filter-group">
+            <span>设备</span>
+            <select id="deviceFilter">
+              <option value="">全部设备</option>
+            </select>
+          </label>
+
+          <label class="records-filter-group">
+            <span>开始日期</span>
+            <input type="date" id="dateFrom" />
+          </label>
+
+          <label class="records-filter-group">
+            <span>结束日期</span>
+            <input type="date" id="dateTo" />
+          </label>
+
+          <button class="ghost-button records-reset-filter" id="resetFilter" type="button">清除筛选</button>
+        </section>
+
+        <section class="records-info">
+          <span id="recordCount">加载中…</span>
+        </section>
+
+        <section class="records-table-wrap">
+          <table class="records-table" id="recordsTable">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>类型</th>
+                <th>设备名称</th>
+                <th>操作人</th>
+                <th>详情</th>
+                <th>照片</th>
+                <th>归还</th>
+              </tr>
+            </thead>
+            <tbody id="recordsBody">
+              <tr><td colspan="7" class="empty-cell">加载中…</td></tr>
+            </tbody>
+          </table>
+        </section>
+      </div>
     </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite"></div>

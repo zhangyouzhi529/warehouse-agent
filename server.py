@@ -10,8 +10,6 @@ import uuid
 import json
 import threading
 from datetime import datetime
-from urllib.request import Request, urlopen
-from urllib.error import URLError
 
 from flask import (
     Flask,
@@ -29,20 +27,6 @@ UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 app = Flask(__name__, static_folder=BASE_DIR, static_url_path="")
-
-# ── 通知渠道配置 ───────────────────────────────────────────────────────
-# 支持的通知渠道: "feishu"（飞书）| "youspace"（友空间）| "none"（不发送）
-NOTIFY_CHANNEL = os.environ.get("NOTIFY_CHANNEL", "feishu")
-
-# 飞书 Webhook
-FEISHU_WEBHOOK_URL = os.environ.get(
-    "FEISHU_WEBHOOK_URL",
-    "https://open.feishu.cn/open-apis/bot/v2/hook/bdfa335d-536e-4e01-acf4-e5e22fd1c12f"
-)
-
-# 友空间 Webhook（待接入 — 拿到地址后填入即可）
-# 在友空间群 → 群设置 → 群机器人 → 添加自定义机器人，获取 Webhook 地址
-YOUSPACE_WEBHOOK_URL = os.environ.get("YOUSPACE_WEBHOOK_URL", "")
 
 # ── Excel 列映射 ─────────────────────────────────────────────────────
 # 每个分类占两列：名称列 + 状态列，数据从第 2 行开始（第 1 行是表头）
@@ -142,7 +126,7 @@ def update_status_in_excel(row, cat_idx, new_status):
     _safe_save(wb)
 
 
-def log_activity(action, device_name, device_id, person, detail="", photo=""):
+def log_activity(action, device_name, device_id, person, detail="", photo="", group_id="", device_ids=None):
     """将一条活动记录追加到 Excel 活动日志 sheet，并同步到内存。"""
     wb = _open_workbook()
     _ensure_activity_sheet(wb)
@@ -163,6 +147,8 @@ def log_activity(action, device_name, device_id, person, detail="", photo=""):
     ws.cell(row=next_row, column=5, value=person)
     ws.cell(row=next_row, column=6, value=detail)
     ws.cell(row=next_row, column=7, value=photo)
+    ws.cell(row=next_row, column=8, value=group_id)
+    ws.cell(row=next_row, column=9, value=json.dumps(device_ids or [device_id], ensure_ascii=False))
     _safe_save(wb)
 
     entry = {
@@ -173,6 +159,8 @@ def log_activity(action, device_name, device_id, person, detail="", photo=""):
         "person": person,
         "detail": detail,
         "photo": photo,
+        "groupId": group_id,
+        "deviceIds": device_ids or [device_id],
     }
     activities.append(entry)
     return entry
@@ -188,14 +176,22 @@ def load_activities_from_excel():
         timestamp = ws.cell(row=row, column=1).value
         if not timestamp:
             continue
+        device_ids_raw = ws.cell(row=row, column=9).value or ""
+        try:
+            device_ids = json.loads(device_ids_raw) if device_ids_raw else []
+        except (json.JSONDecodeError, TypeError):
+            device_ids = [d.strip() for d in str(device_ids_raw).split(",") if d.strip()]
+        device_id = ws.cell(row=row, column=4).value or ""
         result.append({
             "time": str(timestamp),
             "action": ws.cell(row=row, column=2).value or "",
             "deviceName": ws.cell(row=row, column=3).value or "",
-            "deviceId": ws.cell(row=row, column=4).value or "",
+            "deviceId": device_id,
             "person": ws.cell(row=row, column=5).value or "",
             "detail": ws.cell(row=row, column=6).value or "",
             "photo": ws.cell(row=row, column=7).value or "",
+            "groupId": ws.cell(row=row, column=8).value or "",
+            "deviceIds": device_ids or ([device_id] if device_id else []),
         })
     wb.close()
     return result
@@ -206,7 +202,7 @@ def clear_activities_in_excel():
     wb = _open_workbook()
     _ensure_activity_sheet(wb)
     ws = wb[ACTIVITY_SHEET]
-    for row in ws.iter_rows(min_row=1, max_row=ws.max_row or 1, max_col=7):
+    for row in ws.iter_rows(min_row=1, max_row=ws.max_row or 1, max_col=9):
         for cell in row:
             cell.value = None
     _safe_save(wb)
@@ -261,7 +257,7 @@ def load_requests_from_excel():
             "customer": ws.cell(row=row, column=6).value or "",
             "borrowTime": ws.cell(row=row, column=7).value or "",
             "purpose": ws.cell(row=row, column=8).value or "",
-            "status": ws.cell(row=row, column=9).value or "待审批",
+            "status": ws.cell(row=row, column=9).value or "已借出",
             "borrowEndTime": ws.cell(row=row, column=10).value or "",
             "attachment": ws.cell(row=row, column=11).value or "",
             "groupId": ws.cell(row=row, column=12).value or str(req_id),
@@ -446,181 +442,6 @@ def delete_device_in_excel(device_id):
     return True, None
 
 
-# ═══════════════════════════════════════════════════════════════════════
-#  通知模块（支持多渠道）
-# ═══════════════════════════════════════════════════════════════════════
-
-def send_feishu_card(title, color, fields, note=""):
-    """通过飞书群机器人 Webhook 发送富文本卡片通知。"""
-    if not FEISHU_WEBHOOK_URL:
-        print("[飞书] 未配置 Webhook 地址，跳过通知")
-        return False
-
-    lines = []
-    for label, value in fields:
-        lines.append(f"**{label}**：{value}")
-    content = "\n".join(lines)
-    if note:
-        content += f"\n\n_{note}_"
-
-    payload = {
-        "msg_type": "interactive",
-        "card": {
-            "header": {
-                "title": {"tag": "plain_text", "content": title},
-                "template": color,
-            },
-            "elements": [
-                {"tag": "div", "text": {"tag": "lark_md", "content": content}},
-            ],
-        },
-    }
-
-    try:
-        data = json.dumps(payload).encode("utf-8")
-        req = Request(
-            FEISHU_WEBHOOK_URL,
-            data=data,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urlopen(req, timeout=5) as resp:
-            result = json.loads(resp.read().decode("utf-8"))
-            if result.get("code") == 0 or result.get("StatusCode") == 0:
-                print(f"[飞书] 通知发送成功: {title}")
-                return True
-            else:
-                print(f"[飞书] 通知返回异常: {result}")
-                return False
-    except (URLError, Exception) as e:
-        print(f"[飞书] 通知发送失败: {e}")
-        return False
-
-
-def send_youspace_card(title, color, fields, note=""):
-    """通过友空间群机器人 Webhook 发送通知。
-
-    ── 接入步骤 ──
-    1. 在友空间群 → 群设置 → 群机器人 → 添加自定义机器人
-    2. 获取 Webhook 地址，填入 YOUSPACE_WEBHOOK_URL 或环境变量
-    3. 根据友空间的 API 文档调整下方 payload 格式
-    """
-    if not YOUSPACE_WEBHOOK_URL:
-        print(f"[友空间] 未配置 Webhook 地址，跳过通知: {title}")
-        return False
-
-    # ── 以下 payload 为通用模板，接入时请根据友空间 API 文档调整 ──
-    lines = []
-    for label, value in fields:
-        lines.append(f"{label}：{value}")
-    content = "\n".join(lines)
-    if note:
-        content += f"\n{note}"
-
-    payload = {
-        "msgtype": "text",
-        "text": {
-            "content": f"【{title}】\n{content}",
-        },
-    }
-
-    try:
-        data = json.dumps(payload).encode("utf-8")
-        req = Request(
-            YOUSPACE_WEBHOOK_URL,
-            data=data,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urlopen(req, timeout=5) as resp:
-            result = json.loads(resp.read().decode("utf-8"))
-            print(f"[友空间] 通知发送结果: {result}")
-            return True
-    except (URLError, Exception) as e:
-        print(f"[友空间] 通知发送失败: {e}")
-        return False
-
-
-def send_notification(title, color, fields, note=""):
-    """统一通知入口：根据 NOTIFY_CHANNEL 配置分发到对应渠道。"""
-    channel = NOTIFY_CHANNEL.lower()
-    if channel == "feishu":
-        return send_feishu_card(title, color, fields, note)
-    elif channel == "youspace":
-        return send_youspace_card(title, color, fields, note)
-    else:
-        print(f"[通知] 渠道未配置 ({NOTIFY_CHANNEL})，跳过: {title}")
-        return False
-
-
-# ── 业务通知函数 ─────────────────────────────────────────────────────
-
-def notify_borrow_request(req):
-    """借用申请提交时发送通知。"""
-    time_display = req.get("borrowTime") or "-"
-    if req.get("borrowEndTime"):
-        time_display = f"{req['borrowTime']} ~ {req['borrowEndTime']}"
-    send_notification(
-        title=f"新的借用申请 - {req['deviceName']}",
-        color="orange",
-        fields=[
-            ("申请人", req["borrower"]),
-            ("客户", req["customer"]),
-            ("借用设备", req["deviceName"]),
-            ("借用时间", time_display),
-            ("用途", req["purpose"]),
-            ("提交时间", datetime.now().strftime("%Y-%m-%d %H:%M")),
-        ],
-        note="请前往仓管看板审批",
-    )
-
-
-def notify_device_return(device_name, returner, photo=""):
-    """设备归还时发送通知。"""
-    fields = [
-        ("归还设备", device_name),
-        ("归还人", returner),
-        ("归还时间", datetime.now().strftime("%Y-%m-%d %H:%M")),
-    ]
-    if photo:
-        fields.append(("归还照片", photo))
-    send_notification(
-        title=f"设备已归还 - {device_name}",
-        color="green",
-        fields=fields,
-    )
-
-
-def notify_maintenance(device_name, reason, estimated_time):
-    """设备进入维修时发送通知。"""
-    send_notification(
-        title=f"设备维修 - {device_name}",
-        color="red",
-        fields=[
-            ("维修设备", device_name),
-            ("维修原因", reason),
-            ("预计修复", estimated_time or "待定"),
-            ("提交时间", datetime.now().strftime("%Y-%m-%d %H:%M")),
-        ],
-    )
-
-
-def notify_borrow_approved(borrower, device_names, customer="", purpose=""):
-    """借用审批通过时发送通知，提醒借用人领取。"""
-    send_notification(
-        title=f"借用申请已通过",
-        color="green",
-        fields=[
-            ("借用人", borrower),
-            ("借用客户", customer or "-"),
-            ("借用设备", device_names),
-            ("用途", purpose or "-"),
-            ("审批时间", datetime.now().strftime("%Y-%m-%d %H:%M")),
-        ],
-        note="请借用人及时到仓库领取设备",
-    )
-
-
 # ── 全局错误处理 ──────────────────────────────────────────────────────
 
 @app.errorhandler(PermissionError)
@@ -644,12 +465,12 @@ def serve_records():
 
 @app.route("/api/devices", methods=["GET"])
 def api_devices():
-    """获取全部设备列表（含预约和维修信息）。"""
-    # 构建所有设备的预约信息映射（待审批和已批准的申请都算）
+    """获取全部设备列表（含借用和维修信息）。"""
+    # 构建所有借出设备的信息映射，用于在卡片上展示借用人和用途。
     reservation_map = {}
     for req in requests:
-        if req["status"] in ("已批准", "待审批"):
-            # 同一设备只保留最新的预约
+        if req["status"] == "已借出":
+            # 同一设备只保留最新的借用记录
             if req["deviceId"] not in reservation_map:
                 reservation_map[req["deviceId"]] = {
                     "borrowStartTime": req.get("borrowTime", ""),
@@ -734,12 +555,61 @@ def api_categories():
 @app.route("/api/activities", methods=["GET"])
 def api_activities():
     """获取活动日志，最新在前。"""
-    return jsonify({"activities": list(reversed(activities))})
+    enriched = []
+    latest_request_by_device = {}
+    requests_by_group = {}
+    for req in requests:
+        latest_request_by_device[req["deviceId"]] = req
+        requests_by_group.setdefault(req.get("groupId") or req["id"], []).append(req)
+
+    for activity in activities:
+        item = dict(activity)
+        item["returnable"] = False
+        item["returnDeviceIds"] = []
+        if item.get("action") == "借用":
+            source_req = latest_request_by_device.get(item.get("deviceId", ""))
+            group_id = item.get("groupId") or (source_req.get("groupId") if source_req else "")
+            item["groupId"] = group_id
+            if group_id and group_id in requests_by_group:
+                group_reqs = requests_by_group[group_id]
+                item["deviceIds"] = [req["deviceId"] for req in group_reqs]
+                item["deviceName"] = "、".join(req["deviceName"] for req in group_reqs)
+            activity_device_ids = [str(d) for d in item.get("deviceIds", []) if str(d)]
+            pending = []
+            for req in requests:
+                same_group = group_id and req.get("groupId") == group_id
+                same_device = not group_id and req.get("deviceId") in activity_device_ids
+                if (same_group or same_device) and req.get("status") == "已借出":
+                    pending.append(req["deviceId"])
+            item["returnable"] = bool(pending)
+            item["returnDeviceIds"] = pending
+        enriched.append(item)
+
+    grouped = []
+    borrow_group_index = {}
+    for item in enriched:
+        group_id = item.get("groupId") or ""
+        if item.get("action") == "借用" and group_id:
+            key = ("借用", group_id)
+            existing_index = borrow_group_index.get(key)
+            if existing_index is None:
+                borrow_group_index[key] = len(grouped)
+                grouped.append(item)
+            else:
+                existing = grouped[existing_index]
+                if item.get("time", "") > existing.get("time", ""):
+                    existing["time"] = item["time"]
+                existing["returnDeviceIds"] = sorted(set(existing.get("returnDeviceIds", []) + item.get("returnDeviceIds", [])))
+                existing["returnable"] = bool(existing["returnDeviceIds"])
+            continue
+        grouped.append(item)
+
+    return jsonify({"activities": list(reversed(grouped))})
 
 
 @app.route("/api/borrow", methods=["POST"])
 def api_borrow():
-    """借用申请：提交借用请求，等待管理员审批（不直接变更设备状态）。"""
+    """借用登记：网页端提交后立即借出设备。"""
     with lock:
         # 支持 multipart（含文件）和 JSON 两种提交方式
         if request.content_type and "multipart" in request.content_type:
@@ -784,8 +654,8 @@ def api_borrow():
             if device["status"] != "在库":
                 return jsonify({"error": f"设备「{device['name']}」当前状态为「{device['status']}」，无法借用"}), 400
             for req in requests:
-                if req["deviceId"] == did and req["status"] == "待审批":
-                    return jsonify({"error": f"设备「{device['name']}」已有待审批的借用申请"}), 400
+                if req["deviceId"] == did and req["status"] == "已借出":
+                    return jsonify({"error": f"设备「{device['name']}」已有未归还的借用记录"}), 400
             valid_devices.append((idx, device))
 
         # 处理附件上传（选填）
@@ -795,15 +665,16 @@ def api_borrow():
             attachment_filename = f"{uuid.uuid4().hex}_{attachment_file.filename}"
             attachment_file.save(os.path.join(UPLOAD_DIR, attachment_filename))
 
-        # 为所有设备创建同一组的借用申请
+        # 为所有设备创建同一组借用记录，并立即更新设备状态
         group_id = f"grp-{uuid.uuid4().hex[:8]}"
         created_reqs = []
+        now = datetime.now().isoformat()
         for idx, device in valid_devices:
             req_id = f"req-{uuid.uuid4().hex[:8]}"
             req = {
                 "id": req_id,
                 "groupId": group_id,
-                "time": datetime.now().isoformat(),
+                "time": now,
                 "deviceId": device["id"],
                 "deviceName": device["name"],
                 "borrower": borrower,
@@ -812,71 +683,112 @@ def api_borrow():
                 "borrowTime": borrow_time,
                 "borrowEndTime": borrow_end_time,
                 "purpose": purpose,
-                "status": "待审批",
+                "status": "已借出",
                 "attachment": attachment_filename,
             }
+            update_status_in_excel(device["_row"], device["_cat_idx"], "借出")
+            devices[idx]["status"] = "借出"
             save_request_to_excel(req)
             requests.append(req)
             created_reqs.append(req)
 
-        # 异步发送飞书通知（用第一条代表整组）
-        notify_req = created_reqs[0].copy()
-        notify_req["deviceName"] = "、".join(r["deviceName"] for r in created_reqs)
-        threading.Thread(target=notify_borrow_request, args=(notify_req,), daemon=True).start()
+        time_display = borrow_time or "-"
+        if borrow_end_time:
+            time_display = f"{borrow_time} ~ {borrow_end_time}"
+        detail = f"客户：{customer}，借用时间：{time_display}，用途：{purpose}"
+        if attachment_filename:
+            detail += f"，附件：{attachment_filename}"
+        log_activity(
+            "借用",
+            "、".join(r["deviceName"] for r in created_reqs),
+            created_reqs[0]["deviceId"],
+            borrower,
+            detail,
+            group_id=group_id,
+            device_ids=[r["deviceId"] for r in created_reqs],
+        )
 
         device_names = "、".join(r["deviceName"] for r in created_reqs)
         return jsonify({
             "success": True,
             "groupId": group_id,
             "requests": created_reqs,
-            "message": f"已提交 {len(created_reqs)} 台设备的借用申请（{device_names}）",
+            "message": f"已借出 {len(created_reqs)} 台设备：{device_names}",
         })
 
 
 @app.route("/api/return", methods=["POST"])
 def api_return():
-    """归还登记：支持整组归还。归还任一设备时，同组所有设备一起归还。"""
+    """归还登记：网页端填写归还人和照片后直接归还。"""
     with lock:
-        device_id = (request.form.get("deviceId") or "").strip()
+        return_group_id = (request.form.get("groupId") or "").strip()
+        device_ids_raw = request.form.get("deviceIds") or request.form.get("deviceId") or ""
+        if isinstance(device_ids_raw, list):
+            device_ids = [d.strip() for d in device_ids_raw if d.strip()]
+        else:
+            raw_str = str(device_ids_raw).strip()
+            try:
+                parsed = json.loads(raw_str)
+                if isinstance(parsed, list):
+                    device_ids = [str(d).strip() for d in parsed if str(d).strip()]
+                else:
+                    device_ids = [raw_str] if raw_str else []
+            except (json.JSONDecodeError, ValueError):
+                device_ids = [d.strip() for d in raw_str.split(",") if d.strip()]
         returner  = (request.form.get("returner") or "").strip()
 
-        if not all([device_id, returner]):
+        if not (device_ids or return_group_id) or not returner:
             return jsonify({"error": "请填写完整的归还信息"}), 400
 
-        idx, device = find_device(device_id)
-        if device is None:
-            return jsonify({"error": "设备不存在"}), 404
-
-        # 查找该设备所属的借用组
-        group_id = None
-        for req in requests:
-            if req["deviceId"] == device_id and req["status"] == "已批准":
-                group_id = req.get("groupId", req["id"])
-                break
-
-        # 收集同组所有待归还的设备
+        # 收集所有待归还设备。若设备来自同一借用组，只处理一次。
         group_devices = []
-        if group_id:
+        seen_request_ids = set()
+        seen_device_ids = set()
+        if return_group_id:
             for i, req in enumerate(requests):
-                if req.get("groupId") == group_id and req["status"] == "已批准":
+                if req.get("groupId") == return_group_id and req["status"] == "已借出":
+                    seen_request_ids.add(req["id"])
                     group_devices.append((i, req))
 
-        # 如果没有找到组，则只处理当前设备
+        for device_id in device_ids:
+            _, device = find_device(device_id)
+            if device is None:
+                return jsonify({"error": "设备不存在"}), 404
+
+            group_id = None
+            for req in requests:
+                if req["deviceId"] == device_id and req["status"] == "已借出":
+                    group_id = req.get("groupId", req["id"])
+                    break
+
+            if group_id:
+                for i, req in enumerate(requests):
+                    if req.get("groupId") == group_id and req["status"] == "已借出":
+                        if req["id"] in seen_request_ids:
+                            continue
+                        seen_request_ids.add(req["id"])
+                        group_devices.append((i, req))
+            else:
+                if device["status"] != "借出":
+                    return jsonify({"error": f"设备「{device['name']}」当前状态为「{device['status']}」，无法归还"}), 400
+                if device_id in seen_device_ids:
+                    continue
+                seen_device_ids.add(device_id)
+                group_devices.append((-1, {"deviceId": device_id, "deviceName": device["name"], "id": ""}))
+
         if not group_devices:
-            if device["status"] not in ("借出", "在库"):
-                return jsonify({"error": f"设备当前状态为「{device['status']}」，无法归还"}), 400
-            group_devices = [(-1, {"deviceId": device_id, "deviceName": device["name"], "id": ""})]
+            return jsonify({"error": "没有可归还的借用设备"}), 400
 
         # 处理照片上传
-        photo_filename = ""
         photo_file = request.files.get("returnPhoto")
-        if photo_file and photo_file.filename:
-            photo_filename = f"{uuid.uuid4().hex}_{photo_file.filename}"
-            photo_file.save(os.path.join(UPLOAD_DIR, photo_filename))
+        if not photo_file or not photo_file.filename:
+            return jsonify({"error": "请上传归还照片"}), 400
+        photo_filename = f"{uuid.uuid4().hex}_{photo_file.filename}"
+        photo_file.save(os.path.join(UPLOAD_DIR, photo_filename))
 
-        # 归还整组设备
         returned_names = []
-        entries = []
+        returned_ids = []
+        group_id_for_activity = return_group_id
         for ri, req in group_devices:
             dev_idx, dev = find_device(req["deviceId"])
             if dev is None:
@@ -893,23 +805,25 @@ def api_return():
                 if ri >= 0:
                     requests[ri]["status"] = "已归还"
 
-            # 记录活动
-            detail = f"照片：{photo_filename}" if photo_filename else ""
-            entry = log_activity("归还", dev["name"], dev["id"], returner, detail, photo_filename)
-            entries.append(entry)
             returned_names.append(dev["name"])
+            returned_ids.append(dev["id"])
+            group_id_for_activity = group_id_for_activity or req.get("groupId", "")
 
-        # 异步发送飞书通知
         device_names_str = "、".join(returned_names)
-        threading.Thread(
-            target=notify_device_return,
-            args=(device_names_str, returner, photo_filename),
-            daemon=True,
-        ).start()
-
+        detail = f"照片：{photo_filename}" if photo_filename else ""
+        entry = log_activity(
+            "归还",
+            device_names_str,
+            returned_ids[0] if returned_ids else "",
+            returner,
+            detail,
+            photo_filename,
+            group_id_for_activity,
+            returned_ids,
+        ) if returned_ids else None
         return jsonify({
             "success": True,
-            "activity": entries[0] if entries else None,
+            "activity": entry,
             "returnedDevices": returned_names,
             "message": f"已归还 {len(returned_names)} 台设备：{device_names_str}"
         })
@@ -917,93 +831,8 @@ def api_return():
 
 @app.route("/api/requests", methods=["GET"])
 def api_requests():
-    """获取所有借用申请，最新在前。"""
+    """获取所有借用记录，最新在前。"""
     return jsonify({"requests": list(reversed(requests))})
-
-
-@app.route("/api/approve/<request_id>", methods=["POST"])
-def api_approve(request_id):
-    """审批通过：批准整组借用申请，设备保持在库（仅标记预约）。"""
-    with lock:
-        # 找到指定申请并获取其 groupId
-        req = None
-        for r in requests:
-            if r["id"] == request_id:
-                req = r
-                break
-        if req is None:
-            return jsonify({"error": "申请不存在"}), 404
-        if req["status"] != "待审批":
-            return jsonify({"error": f"申请状态为「{req['status']}」，无法操作"}), 400
-
-        group_id = req.get("groupId", req["id"])
-
-        # 批准同组所有待审批申请
-        approved_devices = []
-        for i, r in enumerate(requests):
-            if r.get("groupId") == group_id and r["status"] == "待审批":
-                idx, device = find_device(r["deviceId"])
-                if device is None:
-                    continue
-                update_request_status_in_excel(r["id"], "已批准")
-                requests[i]["status"] = "已批准"
-                approved_devices.append(device["name"])
-
-                # 记录活动
-                time_display = r.get('borrowTime', '')
-                if r.get('borrowEndTime'):
-                    time_display = f"{r['borrowTime']} ~ {r['borrowEndTime']}"
-                detail = f"客户：{r['customer']}，借用时间：{time_display}，用途：{r['purpose']}"
-                log_activity("借用", device["name"], device["id"], r["borrower"], detail)
-
-        if not approved_devices:
-            return jsonify({"error": "没有可批准的设备"}), 400
-
-        # 异步发送飞书群通知
-        device_names = "、".join(approved_devices)
-        threading.Thread(
-            target=notify_borrow_approved,
-            args=(req["borrower"], device_names),
-            kwargs={
-                "customer": req.get("customer", ""),
-                "purpose": req.get("purpose", ""),
-            },
-            daemon=True,
-        ).start()
-
-        return jsonify({"success": True, "message": f"已批准 {len(approved_devices)} 台设备：{'、'.join(approved_devices)}"})
-
-
-@app.route("/api/reject/<request_id>", methods=["POST"])
-def api_reject(request_id):
-    """拒绝整组借用申请。"""
-    with lock:
-        data = request.get_json(silent=True) or {}
-        reason = (data.get("reason") or "").strip()
-
-        req = None
-        for r in requests:
-            if r["id"] == request_id:
-                req = r
-                break
-        if req is None:
-            return jsonify({"error": "申请不存在"}), 404
-        if req["status"] != "待审批":
-            return jsonify({"error": f"申请状态为「{req['status']}」，无法操作"}), 400
-
-        group_id = req.get("groupId", req["id"])
-
-        # 拒绝同组所有待审批申请
-        rejected_devices = []
-        for i, r in enumerate(requests):
-            if r.get("groupId") == group_id and r["status"] == "待审批":
-                update_request_status_in_excel(r["id"], "已拒绝")
-                requests[i]["status"] = "已拒绝"
-                rejected_devices.append(r["deviceName"])
-                detail = f"拒绝原因：{reason}" if reason else ""
-                log_activity("拒绝", r["deviceName"], r["deviceId"], r["borrower"], detail)
-
-        return jsonify({"success": True, "message": f"已拒绝 {len(rejected_devices)} 台设备的借用申请"})
 
 
 @app.route("/api/maintenance", methods=["POST"])
@@ -1044,13 +873,6 @@ def api_maintenance():
             detail += f"，预计修复：{estimated_repair_time}"
         entry = log_activity("维修", device["name"], device["id"], "", detail)
 
-        # 异步发送飞书通知
-        threading.Thread(
-            target=notify_maintenance,
-            args=(device["name"], reason, estimated_repair_time),
-            daemon=True,
-        ).start()
-
         return jsonify({"success": True, "message": f"{device['name']} 已设为维修状态", "activity": entry})
 
 
@@ -1075,24 +897,6 @@ def api_maintenance_complete(device_id):
         entry = log_activity("维修完成", device["name"], device["id"], "", "设备已恢复在库")
 
         return jsonify({"success": True, "message": f"{device['name']} 维修完成，已恢复在库", "activity": entry})
-
-
-@app.route("/api/reset", methods=["POST"])
-def api_reset():
-    """重置：从 Excel 原始数据重新加载设备，清空活动日志、借用申请和维修记录。"""
-    global devices, activities, requests
-    with lock:
-        devices = load_devices_from_excel()
-        clear_activities_in_excel()
-        clear_requests_in_excel()
-        clear_maintenance_in_excel()
-        activities = []
-        requests = []
-        public = [
-            {"id": d["id"], "category": d["category"], "name": d["name"], "status": d["status"]}
-            for d in devices
-        ]
-        return jsonify({"success": True, "devices": public, "activities": [], "requests": []})
 
 
 @app.route("/uploads/<filename>")
@@ -1127,15 +931,10 @@ if __name__ == "__main__":
     _init_data()
     print(f"  已加载 {len(devices)} 台设备")
     print(f"  已有 {len(activities)} 条活动记录")
-    print(f"  已有 {len(requests)} 条借用申请")
+    print(f"  已有 {len(requests)} 条借用记录")
     print()
 
-    notify_status = {"feishu": "飞书", "youspace": "友空间"}.get(NOTIFY_CHANNEL.lower(), NOTIFY_CHANNEL)
-    webhook_url = {"feishu": FEISHU_WEBHOOK_URL, "youspace": YOUSPACE_WEBHOOK_URL}.get(NOTIFY_CHANNEL.lower(), "")
-    if webhook_url:
-        print(f"  通知渠道: {notify_status} (已配置)")
-    else:
-        print(f"  通知渠道: {notify_status} (未配置)")
+    print("  外部消息: 已关闭（仅网页端操作）")
     print(f"  访问地址: http://{HOST}:{PORT}")
     print("=" * 56)
 
